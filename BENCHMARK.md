@@ -78,7 +78,15 @@ Load (1 min / 5 min) before each round: 7.86 / 5.89, 7.87 / 5.93, 7.17 / 5.99,
 load was close to the bound all along, so read the times as
 indicative; the request and byte counts are exact.
 
-Reading: warm and disk-warm agentd are two orders of magnitude faster than any
+The table above is the baseline of `v0.4.1`, before the bulk path (README,
+"Materialize": two protocol v2 fetches replace the per-object REST requests;
+tests assert 2 upstream requests for a cold materialize of up to 256 files). It
+has not been re-measured on the bulk path: at the time of the change the machine
+load was 70 / 46 / 29 (1, 5, 15 min), far above the bound of 8, so the harness
+would have dropped every round. Run `forge-bench` as above on the new build and
+replace this table when the load allows.
+
+Reading (of the baseline): warm and disk-warm agentd are two orders of magnitude faster than any
 git variant, and agentd fetches fewer bytes than either (about 73 KB against 89
 KB for the blobless sparse clone), but a cold agentd takes 3.56 s against 1.01 s
 for the sparse clone, over 36 upstream requests against 5.
