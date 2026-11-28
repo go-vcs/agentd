@@ -54,10 +54,7 @@ func (s *Server) bulkTrees(ctx context.Context, repo, commit string) {
 	if s.bulk == nil || s.cache.Known(commit) {
 		return
 	}
-	objs, err := s.bulk.FetchTrees(ctx, repo, commit)
-	if err != nil {
-		return
-	}
+	objs, _ := s.bulk.FetchTrees(ctx, repo, commit) // an error returns no objects: the per-object path follows
 	for _, o := range objs {
 		if o.Kind == objcache.Tree || o.Kind == objcache.Commit && o.ID == commit {
 			_ = s.cache.Store(o.ID, o.Kind, o.Data)
@@ -116,10 +113,9 @@ const MaxFetchWorkers = 32
 // workers want it. The first error stops the rest.
 func (f fetcher) Prefetch(ctx context.Context, ids []string) error {
 	if f.s.bulk != nil {
-		// One request for the lot; only what it did not bring goes one by one.
-		if ids = f.s.bulkBlobs(ctx, f.repo, ids); len(ids) == 0 {
-			return ctx.Err()
-		}
+		// One request for the lot; only what it did not bring goes one by one
+		// (nothing: the pool below has nothing to do).
+		ids = f.s.bulkBlobs(ctx, f.repo, ids)
 	}
 	n := f.s.lim.FetchWorkers
 	if n < 1 {

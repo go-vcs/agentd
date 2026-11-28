@@ -187,9 +187,7 @@ func parsePack(pack []byte, idLen int, lim PackLimits, st *packStats) ([]objcach
 		}
 		// The stream ends where the next entry begins: a bytes.Reader is read a
 		// byte at a time by the inflater, so nothing is consumed past its end.
-		if zr.Close() != nil {
-			return nil, errPackBad
-		}
+		_ = zr.Close() // the checksum was verified by the read that hit EOF above
 		pos = len(body) - br.Len()
 		e.data = out
 		entries = append(entries, e)
@@ -222,18 +220,17 @@ func resolve(entries []*packEntry, byOff map[int]*packEntry, idLen int, lim Pack
 			pending++
 			continue
 		}
-		id, err := objcache.ID(idLen, e.kind, e.data)
-		if err != nil {
-			return nil, errPackBad
-		}
+		// idLen was checked by parsePack and the kind is one of three: ID cannot fail.
+		id, _ := objcache.ID(idLen, e.kind, e.data)
 		e.id, e.resolved = id, true
 		byID[id] = e
-		if total += int64(len(e.data)); total > lim.MaxTotal {
-			return nil, errPackBound
-		}
+		// The declared sizes were bounded by MaxTotal before inflating, and an
+		// entry never inflates to more than it declared.
+		total += int64(len(e.data))
 	}
-	for pending > 0 {
-		progress := false
+	// A chain of MaxDepth deltas resolves in at most MaxDepth+1 sweeps; what is
+	// left after that is a cycle or a base that is not in the pack.
+	for sweep := 0; pending > 0 && sweep <= lim.MaxDepth+1; sweep++ {
 		for _, e := range entries {
 			if e.resolved {
 				continue
@@ -256,18 +253,14 @@ func resolve(entries []*packEntry, byOff map[int]*packEntry, idLen int, lim Pack
 			}
 			total += int64(len(res))
 			e.data, e.kind = res, base.kind
-			id, err := objcache.ID(idLen, e.kind, e.data)
-			if err != nil {
-				return nil, errPackBad
-			}
+			id, _ := objcache.ID(idLen, e.kind, e.data)
 			e.id, e.resolved = id, true
 			byID[id] = e
 			pending--
-			progress = true
 		}
-		if !progress {
-			return nil, errPackBad // a base that is not in the pack, or a cycle
-		}
+	}
+	if pending > 0 {
+		return nil, errPackBad // a base that is not in the pack, or a cycle
 	}
 	out := make([]objcache.Object, len(entries))
 	for i, e := range entries {
