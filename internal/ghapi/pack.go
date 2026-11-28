@@ -289,12 +289,9 @@ func deltaSize(d []byte, i int) (uint64, int, bool) {
 // the header and checked against maxResult and the room left before anything is
 // allocated, and no instruction may write past it, so the work is bounded by it.
 func applyDelta(base, delta []byte, maxResult int, room int64) ([]byte, error) {
-	bs, i, ok := deltaSize(delta, 0)
-	if !ok || bs != uint64(len(base)) {
-		return nil, errPackBad
-	}
-	rs, i, ok := deltaSize(delta, i)
-	if !ok {
+	bs, i, ok1 := deltaSize(delta, 0)
+	rs, i, ok2 := deltaSize(delta, i)
+	if !ok1 || !ok2 || bs != uint64(len(base)) {
 		return nil, errPackBad
 	}
 	if rs > uint64(maxResult) || int64(rs) > room {
