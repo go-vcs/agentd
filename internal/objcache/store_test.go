@@ -94,3 +94,20 @@ func TestDiskHasDoesNotReadOrCount(t *testing.T) {
 		t.Fatal("a missing file is had")
 	}
 }
+
+// A file nobody indexed is not "had", whatever it holds.
+func TestDiskHasIgnoresAFileTheIndexDoesNotHold(t *testing.T) {
+	d, dir := openDisk(t, nil)
+	data := []byte("planted\n")
+	id := idOf(t, Blob, data)
+	p := filepath.Join(dir, relPath(id))
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if d.Has(id) {
+		t.Fatal("an unindexed file is had")
+	}
+}

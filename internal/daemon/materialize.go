@@ -76,14 +76,11 @@ func (s *Server) bulkTrees(ctx context.Context, repo, commit string, paths []str
 			byID[o.ID] = o
 		}
 	}
-	c, ok := byID[commit]
-	if !ok {
-		return
-	}
-	root, err := commitTree(c.Data, len(commit))
-	if err != nil {
-		return
-	}
+	// A commit that is missing, or whose first header is not a tree, leaves root
+	// empty: Store refuses what is not the commit, and no tree is named "", so the
+	// walk below stores nothing (doMaterialize reads the commit and refuses it).
+	c := byID[commit]
+	root, _ := commitTree(c.Data, len(commit))
 	if s.cache.Store(c.ID, c.Kind, c.Data) != nil {
 		return
 	}

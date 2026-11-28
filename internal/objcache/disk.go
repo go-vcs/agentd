@@ -361,10 +361,7 @@ func (c *Disk) Get(id string) (kind string, data []byte, ok bool) {
 // touching the entry's recency. It does not verify the bytes: a file that has
 // been damaged is found out, and refused, by Get when the object is used.
 func (c *Disk) Has(id string) bool {
-	if !validID(id) {
-		return false
-	}
-	c.mu.Lock()
+	c.mu.Lock() // only an indexed id reaches the file system: the index holds valid ids alone
 	el, held := c.m[id]
 	var size int64
 	if held {
