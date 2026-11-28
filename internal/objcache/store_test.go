@@ -2,6 +2,8 @@ package objcache
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -56,5 +58,39 @@ func TestKnownSeesMemoryAndDiskWithoutCounting(t *testing.T) {
 	}
 	if s := mem.Stats(); s.Hits != 0 || s.Misses != 0 {
 		t.Fatalf("Known counted: %+v", s)
+	}
+}
+
+// Has is an index and a stat: it does not read the object, count, or reorder,
+// and a file that is gone or of the wrong size is not "had".
+func TestDiskHasDoesNotReadOrCount(t *testing.T) {
+	d, dir := openDisk(t, nil)
+	data := []byte("held on disk\n")
+	id := idOf(t, Blob, data)
+	if d.Has(id) || d.Has("not an id") {
+		t.Fatal("had what was never put")
+	}
+	if err := d.Put(id, Blob, data); err != nil {
+		t.Fatal(err)
+	}
+	before := d.Stats()
+	if !d.Has(id) {
+		t.Fatal("not had after Put")
+	}
+	if after := d.Stats(); after != before {
+		t.Fatalf("Has counted: %+v -> %+v", before, after)
+	}
+	p := filepath.Join(dir, relPath(id))
+	if err := os.WriteFile(p, []byte("short"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if d.Has(id) {
+		t.Fatal("a file of another size is had")
+	}
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if d.Has(id) {
+		t.Fatal("a missing file is had")
 	}
 }

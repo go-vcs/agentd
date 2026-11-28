@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-vcs/agentd/internal/aerr"
@@ -23,7 +24,13 @@ import (
 type fetcher struct {
 	s    *Server
 	repo string
+	// bulkDown is set, for the rest of one Materialize, by the first bulk request
+	// that fails: the remaining objects go straight to the per-object path rather
+	// than each chunk paying a failing request first.
+	bulkDown *atomic.Bool
 }
+
+func (f fetcher) bulkOn() bool { return f.s.bulk != nil && !f.bulkDown.Load() }
 
 func (f fetcher) Tree(ctx context.Context, id string) ([]gittree.Entry, error) {
 	es, _, err := f.s.tree(ctx, f.repo, id)
@@ -55,11 +62,14 @@ type BulkBackend interface {
 // Only what the checkout will read is kept: the commit, its root tree and the
 // trees reached from it along paths (all of them when paths is empty). A server
 // that adds trees nobody asked for cannot fill the cache with them.
-func (s *Server) bulkTrees(ctx context.Context, repo, commit string, paths []string) {
+func (s *Server) bulkTrees(ctx context.Context, repo, commit string, paths []string) (failed bool) {
 	if s.bulk == nil || s.cache.Known(commit) {
-		return
+		return false
 	}
-	objs, _ := s.bulk.FetchTrees(ctx, repo, commit) // an error returns no objects: the per-object path follows
+	objs, err := s.bulk.FetchTrees(ctx, repo, commit)
+	if err != nil {
+		return true // the per-object path follows, and the blobs skip the bulk path too
+	}
 	byID := make(map[string]objcache.Object, len(objs))
 	for _, o := range objs {
 		if o.Kind == objcache.Tree || o.Kind == objcache.Commit && o.ID == commit {
@@ -102,6 +112,7 @@ func (s *Server) bulkTrees(ctx context.Context, repo, commit string, paths []str
 			}
 		}
 	}
+	return false
 }
 
 // onPaths reports whether the tree at path p can matter to a checkout of paths:
@@ -121,7 +132,7 @@ func onPaths(p string, paths []string) bool {
 
 // bulkBlobs fetches the blobs of ids that are not known yet, MaxBulkWants at a
 // time, and returns the ids that are still missing afterwards.
-func (s *Server) bulkBlobs(ctx context.Context, repo string, ids []string) []string {
+func (s *Server) bulkBlobs(ctx context.Context, repo string, ids []string, down *atomic.Bool) []string {
 	want := make(map[string]bool, len(ids))
 	var missing []string
 	for _, id := range ids {
@@ -134,6 +145,7 @@ func (s *Server) bulkBlobs(ctx context.Context, repo string, ids []string) []str
 		part := missing[i:min(i+ghapi.MaxBulkWants, len(missing))]
 		objs, err := s.bulk.FetchBlobs(ctx, repo, part)
 		if err != nil {
+			down.Store(true)
 			break
 		}
 		for _, o := range objs {
@@ -153,7 +165,7 @@ func (s *Server) bulkBlobs(ctx context.Context, repo string, ids []string) []str
 
 // PrefetchChunk is how many blobs one bulk request is asked for.
 func (f fetcher) PrefetchChunk() int {
-	if f.s.bulk != nil {
+	if f.bulkOn() {
 		return ghapi.MaxBulkWants
 	}
 	return materialize.PrefetchChunk
@@ -169,10 +181,10 @@ const MaxFetchWorkers = 32
 // recomputed against its id once, and one id is fetched once however many
 // workers want it. The first error stops the rest.
 func (f fetcher) Prefetch(ctx context.Context, ids []string) error {
-	if f.s.bulk != nil {
+	if f.bulkOn() {
 		// One request for the lot; only what it did not bring goes one by one
 		// (nothing: the pool below has nothing to do).
-		ids = f.s.bulkBlobs(ctx, f.repo, ids)
+		ids = f.s.bulkBlobs(ctx, f.repo, ids, f.bulkDown)
 	}
 	n := f.s.lim.FetchWorkers
 	if n < 1 {
@@ -269,7 +281,8 @@ func (s *Server) materialize(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) doMaterialize(ctx context.Context, req wire.MaterializeReq) (wire.MaterializeReply, error) {
-	s.bulkTrees(ctx, req.Repo, req.Commit, req.Paths)
+	down := new(atomic.Bool)
+	down.Store(s.bulkTrees(ctx, req.Repo, req.Commit, req.Paths))
 	raw, _, err := s.object(ctx, req.Repo, objcache.Commit, req.Commit)
 	if err != nil {
 		return wire.MaterializeReply{}, err
@@ -283,7 +296,7 @@ func (s *Server) doMaterialize(ctx context.Context, req wire.MaterializeReq) (wi
 		return wire.MaterializeReply{}, err // INTERNAL: the path stays in the daemon
 	}
 	defer root.Close()
-	res, err := materialize.Write(ctx, root, req.Dir, tree, req.Paths, fetcher{s, req.Repo}, s.lim.Materialize)
+	res, err := materialize.Write(ctx, root, req.Dir, tree, req.Paths, fetcher{s, req.Repo, down}, s.lim.Materialize)
 	if err != nil {
 		return wire.MaterializeReply{}, err
 	}

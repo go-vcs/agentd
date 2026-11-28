@@ -256,8 +256,7 @@ func (c *Cache) Known(id string) bool {
 	if ok || c.lim.Disk == nil {
 		return ok
 	}
-	_, _, ok = c.lim.Disk.Get(id)
-	return ok
+	return c.lim.Disk.Has(id) // an index and a stat: the object is not read
 }
 
 // Object is an object with the id its content was found to have.

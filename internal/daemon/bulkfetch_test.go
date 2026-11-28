@@ -178,3 +178,18 @@ func TestOnPaths(t *testing.T) {
 		t.Error("no paths means all")
 	}
 }
+
+// After one bulk failure the rest of the Materialize does not ask the bulk path
+// again: no failing request is paid per chunk.
+func TestBulkCircuitBreaker(t *testing.T) {
+	be, _, do, _, _ := bulkSrv(t, 300, func(b *bulkBE) { b.failTrees = true })
+	okMat(t, do, "w", 300)
+	if be.trees.Load() != 1 || be.blobs.Load() != 0 {
+		t.Fatalf("trees failed: %d tree and %d blob bulk requests, want 1 and 0", be.trees.Load(), be.blobs.Load())
+	}
+	be, _, do, _, _ = bulkSrv(t, 600, func(b *bulkBE) { b.failBlobs = true })
+	okMat(t, do, "w", 600)
+	if be.blobs.Load() != 1 {
+		t.Fatalf("blobs failed: %d bulk blob requests, want 1 (of 3 chunks)", be.blobs.Load())
+	}
+}

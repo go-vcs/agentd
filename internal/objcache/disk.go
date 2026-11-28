@@ -356,6 +356,28 @@ func (c *Disk) Get(id string) (kind string, data []byte, ok bool) {
 	return kind, data, true
 }
 
+// Has reports whether the disk indexes id and still holds a regular file of the
+// indexed size under it, without reading it, counting a hit or a miss, or
+// touching the entry's recency. It does not verify the bytes: a file that has
+// been damaged is found out, and refused, by Get when the object is used.
+func (c *Disk) Has(id string) bool {
+	if !validID(id) {
+		return false
+	}
+	c.mu.Lock()
+	el, held := c.m[id]
+	var size int64
+	if held {
+		size = el.Value.(*dent).size
+	}
+	c.mu.Unlock()
+	if !held {
+		return false
+	}
+	fi, err := c.root.Stat(relPath(id))
+	return err == nil && fi.Mode().IsRegular() && fi.Size() == size
+}
+
 // read returns the file's bytes when it is a regular file of exactly the
 // indexed size and within the per-object bound.
 func (c *Disk) read(id string, size int64) ([]byte, error) {
