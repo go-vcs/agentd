@@ -163,11 +163,22 @@ blobs are prefetched concurrently, in chunks of 32 ids, by 8 workers
 object cache, so each blob is still verified against its id once and concurrent
 requests for one id share a fetch. The first error cancels the rest and the
 destination is removed. The file bound is checked before any blob is fetched,
-and the 5-minute limit is unchanged. Trees are still read one REST call each,
-and each blob is one call: the gain is overlap, not fewer requests, so a large
-checkout costs one API request per object. Timings are not recorded: the
-benchmark against `git clone` and sparse checkout only runs when the 1-minute
-and 5-minute loads are both at most 8.
+and the 5-minute limit is unchanged.
+
+When the backend has a git endpoint (github.com), a cold materialize makes two
+git protocol v2 `fetch` requests instead of one REST call per tree and per
+blob: the commit and every tree (`want <commit>`, `deepen 1`, `filter
+blob:none`), then the blobs the checkout needs (up to 256 `want`s, no filter).
+The packs are parsed by `ghapi.ParsePack`, which refuses before allocating: more
+than 100000 objects, an object over 2 MiB, more than 128 MiB of inflated data,
+a delta chain deeper than 64, a delta result past its bound, a bad trailer,
+tags and bytes after the last entry; every id is recomputed and the cache admits
+an object only under the id its content has. The wire answer is bounded (16 MiB
+for the trees, 64 MiB for a blobs request); a repository whose trees exceed it,
+or any bulk failure, falls back silently to the per-object path. The token is
+sent in the `Authorization` header only, and a redirect to another host is not
+followed. A commit already known to the cache (memory or disk) skips the trees
+request. See `BENCHMARK.md` for the measurement against git.
 
 ## Events
 

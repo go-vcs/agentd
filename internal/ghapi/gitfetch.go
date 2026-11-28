@@ -61,11 +61,38 @@ func fetchRequest(id string) []byte {
 }
 
 func (c *Client) fetchCommit(ctx context.Context, repo, id string) ([]byte, error) {
+	pack, err := c.uploadPack(ctx, repo, fetchRequest(id), maxFetchWire)
+	switch {
+	case err == nil:
+		raw, err := parseCommitPack(pack, len(id))
+		switch {
+		case err == nil:
+			return raw, nil
+		case errors.Is(err, errBlobTooLarge):
+			return nil, aerr.New(aerr.BoundExceeded, "commit larger than "+strconv.Itoa(MaxObject)+" bytes")
+		}
+		return nil, aerr.New(aerr.Unavailable, "upstream answer unreadable")
+	case errors.Is(err, errNotOurRef):
+		return nil, aerr.New(aerr.NotFound, "commit not found")
+	case errors.Is(err, errWire):
+		return nil, aerr.New(aerr.BoundExceeded, "upstream answer larger than "+strconv.Itoa(maxFetchWire)+" bytes")
+	case errors.Is(err, errPack):
+		return nil, aerr.New(aerr.Unavailable, "upstream answer unreadable")
+	}
+	return nil, err
+}
+
+var errWire = errors.New("upstream answer larger than the wire bound")
+
+// uploadPack posts a v2 fetch request and returns the pack bytes of the answer
+// (band 1 of the packfile section), reading at most wire bytes of it. Errors
+// that are not the daemon's own (aerr) are errNotOurRef, errWire and errPack.
+func (c *Client) uploadPack(ctx context.Context, repo string, body []byte, wire int) ([]byte, error) {
 	u := *c.git
 	u.Path = strings.TrimRight(c.git.Path, "/") + "/" + repo + ".git/git-upload-pack"
 	// u was validated by SetGitURL and repo by ValidRepo: the request cannot fail
 	// to build.
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(fetchRequest(id)))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
 	req.Header.Set("Git-Protocol", "version=2")
 	req.Header.Set("Content-Type", "application/x-git-upload-pack-request")
 	req.Header.Set("Accept", "application/x-git-upload-pack-result")
@@ -83,32 +110,40 @@ func (c *Client) fetchCommit(ctx context.Context, repo, id string) ([]byte, erro
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
 		return nil, statusError(resp, b)
 	}
-	lr := &io.LimitedReader{R: resp.Body, N: maxFetchWire + 1}
-	raw, err := readCommitPack(lr, id)
+	lr := &io.LimitedReader{R: resp.Body, N: int64(wire) + 1}
+	pack, err := readPackBytes(lr, wire)
 	switch {
 	case lr.N <= 0: // the answer ran past the wire bound, whatever was read of it
-		return nil, aerr.New(aerr.BoundExceeded, "upstream answer larger than "+strconv.Itoa(maxFetchWire)+" bytes")
+		return nil, errWire
 	case err == nil:
-		return raw, nil
-	case errors.Is(err, errBlobTooLarge):
-		return nil, aerr.New(aerr.BoundExceeded, "commit larger than "+strconv.Itoa(MaxObject)+" bytes")
+		return pack, nil
 	case errors.Is(err, errNotOurRef):
-		return nil, aerr.New(aerr.NotFound, "commit not found")
+		return nil, errNotOurRef
 	}
-	return nil, aerr.New(aerr.Unavailable, "upstream answer unreadable")
+	return nil, errPack
 }
 
 var errNotOurRef = errors.New("upstream does not have the commit")
 
 // readCommitPack reads a v2 fetch response and returns the one commit its pack
-// holds. Sections other than "packfile" (shallow-info) are skipped; the
-// packfile section is demultiplexed (band 1 data, 2 progress, 3 fatal).
+// holds.
 func readCommitPack(r io.Reader, id string) ([]byte, error) {
+	pack, err := readPackBytes(r, maxFetchWire)
+	if err != nil {
+		return nil, err
+	}
+	return parseCommitPack(pack, len(id))
+}
+
+// readPackBytes reads a v2 fetch response of at most wire bytes and returns the
+// pack in it. Sections other than "packfile" (shallow-info) are skipped; the
+// packfile section is demultiplexed (band 1 data, 2 progress, 3 fatal).
+func readPackBytes(r io.Reader, wire int) ([]byte, error) {
 	pr := pktline.NewReader(r)
 	var pack []byte
 	in := false
 	// Every packet is at least 4 bytes and the reader is bounded: the loop ends.
-	for n := 0; n <= maxFetchWire/4; n++ {
+	for n := 0; n <= wire/4; n++ {
 		p, err := pr.Read()
 		if err != nil {
 			if err == io.EOF && in && len(pack) > 0 {
@@ -152,7 +187,7 @@ func readCommitPack(r io.Reader, id string) ([]byte, error) {
 			return nil, errPack
 		}
 	}
-	return parseCommitPack(pack, len(id))
+	return pack, nil
 }
 
 // parseCommitPack reads a pack that must hold exactly one whole (not deltified)

@@ -159,6 +159,15 @@ type Prefetcher interface {
 // the cache's 2 MiB per-object bound that keeps the prefetched set under 64 MiB.
 const PrefetchChunk = 32
 
+// Chunker is an optional Prefetcher extension: a fetcher that gets many blobs
+// in one request says how many it wants announced at once (a bulk fetch costs a
+// round trip per chunk, so a larger chunk is faster), never more than
+// MaxPrefetchChunk.
+type Chunker interface{ PrefetchChunk() int }
+
+// MaxPrefetchChunk bounds what a Chunker may ask for.
+const MaxPrefetchChunk = 256
+
 // Write materializes the tree treeID, restricted to paths (empty: the whole
 // tree), as the new directory dir under root. dir must not exist.
 func Write(ctx context.Context, root *os.Root, dir, treeID string, paths []string, f Fetcher, lim Limits) (Result, error) {
@@ -214,8 +223,12 @@ func write(ctx context.Context, root fsRoot, dir, treeID string, paths []string,
 // the fetcher's bulk path first when it has one.
 func (w *writer) flush() error {
 	pf, bulk := w.f.(Prefetcher)
-	for i := 0; i < len(w.jobs); i += PrefetchChunk {
-		chunk := w.jobs[i:min(i+PrefetchChunk, len(w.jobs))]
+	step := PrefetchChunk
+	if c, ok := w.f.(Chunker); ok {
+		step = min(max(c.PrefetchChunk(), 1), MaxPrefetchChunk)
+	}
+	for i := 0; i < len(w.jobs); i += step {
+		chunk := w.jobs[i:min(i+step, len(w.jobs))]
 		if bulk {
 			ids := make([]string, len(chunk))
 			for j, jb := range chunk {

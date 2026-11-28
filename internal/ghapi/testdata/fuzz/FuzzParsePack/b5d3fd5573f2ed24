@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("10x\x9c$\x8bDB\xc200")

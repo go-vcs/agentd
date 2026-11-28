@@ -74,6 +74,7 @@ type Server struct {
 
 	cache *objcache.Cache
 	objs  ObjectBackend // nil when the backend serves no objects
+	bulk  BulkBackend   // nil when the backend has no bulk path
 
 	inflight atomic.Int64
 	mats     atomic.Int64 // materializations running
@@ -95,8 +96,9 @@ type mergeOp struct {
 func New(be Backend, lim Limits) *Server {
 	now := time.Now
 	objs, _ := be.(ObjectBackend)
+	bulk, _ := be.(BulkBackend)
 	return &Server{
-		be: be, lim: lim, now: now, cache: objcache.New(lim.Cache), objs: objs,
+		be: be, lim: lim, now: now, cache: objcache.New(lim.Cache), objs: objs, bulk: bulk,
 		hub:      NewHub(be, lim.PollInterval, lim.MaxWatches),
 		idem:     newIdemStore(lim.MaxIdemRows, lim.IdemTTL, now),
 		sessions: map[string]string{}, known: map[string]bool{},

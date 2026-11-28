@@ -247,6 +247,37 @@ func (c *Cache) Fetch(ctx context.Context, id string, fetch func(context.Context
 	return cl.kind, cl.data, cl.err
 }
 
+// Known reports whether id is held in memory or in the disk tier, without
+// counting a hit or a miss and without returning the bytes.
+func (c *Cache) Known(id string) bool {
+	c.mu.Lock()
+	_, ok := c.m[id]
+	c.mu.Unlock()
+	if ok || c.lim.Disk == nil {
+		return ok
+	}
+	return c.lim.Disk.Has(id) // an index and a stat: the object is not read
+}
+
+// Object is an object with the id its content was found to have.
+type Object struct {
+	ID, Kind string
+	Data     []byte
+}
+
+// Store keeps an object that arrived with many others (a bulk fetch) rather
+// than through Fetch: Admit verifies it against id, and the disk tier, when
+// there is one, gets it too, so a restarted daemon finds it there.
+func (c *Cache) Store(id, kind string, data []byte) error {
+	if err := c.Admit(id, kind, data); err != nil {
+		return err
+	}
+	if c.lim.Disk != nil {
+		_ = c.lim.Disk.Put(id, kind, data) // as in Fetch: a failing disk costs a refetch
+	}
+	return nil
+}
+
 // Stats returns the counters.
 func (c *Cache) Stats() Stats {
 	c.mu.Lock()
