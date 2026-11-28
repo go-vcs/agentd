@@ -24,6 +24,7 @@ type bulkBE struct {
 	failTrees, failBlobs bool
 	lieBlobs             bool // the right id with other content
 	extra                bool // objects nobody asked for
+	extraTree            bool // a valid tree no path reaches
 }
 
 func (b *bulkBE) FetchTrees(_ context.Context, _, commit string) ([]objcache.Object, error) {
@@ -37,6 +38,10 @@ func (b *bulkBE) FetchTrees(_ context.Context, _, commit string) ([]objcache.Obj
 		if kind == objcache.Tree || id == commit {
 			out = append(out, objcache.Object{ID: id, Kind: kind, Data: d})
 		}
+	}
+	if b.extraTree {
+		id, _ := objcache.ID(len(commit), objcache.Tree, nil)
+		out = append(out, objcache.Object{ID: id, Kind: objcache.Tree, Data: nil})
 	}
 	return out, nil
 }
@@ -146,5 +151,30 @@ func TestBulkIgnoresObjectsNobodyAskedFor(t *testing.T) {
 	okMat(t, do, "w", 5)
 	if srv.Cache().Known(strings.Repeat("ab", 20)) {
 		t.Fatal("an unrequested object was kept")
+	}
+}
+
+// A tree the commit does not reach is not kept, however valid its id.
+func TestBulkKeepsOnlyTreesReachableFromTheCommit(t *testing.T) {
+	_, commit, do, _, srv := bulkSrv(t, 5, func(b *bulkBE) { b.extraTree = true })
+	okMat(t, do, "w", 5)
+	empty, _ := objcache.ID(len(commit), objcache.Tree, nil)
+	if srv.Cache().Known(empty) {
+		t.Fatal("an unreachable tree was kept")
+	}
+}
+
+func TestOnPaths(t *testing.T) {
+	paths := []string{"cmd/x", "proto/", "go.mod"}
+	for p, want := range map[string]bool{
+		"cmd": true, "cmd/x": true, "cmd/x/y": true, "cmd/y": false,
+		"proto": true, "proto/a/b": true, "docs": false, "go.mod": true, "cmdx": false,
+	} {
+		if got := onPaths(p, paths); got != want {
+			t.Errorf("%q: %v, want %v", p, got, want)
+		}
+	}
+	if !onPaths("anything", nil) {
+		t.Error("no paths means all")
 	}
 }

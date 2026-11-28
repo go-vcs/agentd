@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,16 +51,72 @@ type BulkBackend interface {
 // the walk will find its trees as well. Best effort: an error, a pack the cache
 // refuses, or trees evicted before the walk reaches them, cost the per-object
 // requests the walk makes anyway.
-func (s *Server) bulkTrees(ctx context.Context, repo, commit string) {
+//
+// Only what the checkout will read is kept: the commit, its root tree and the
+// trees reached from it along paths (all of them when paths is empty). A server
+// that adds trees nobody asked for cannot fill the cache with them.
+func (s *Server) bulkTrees(ctx context.Context, repo, commit string, paths []string) {
 	if s.bulk == nil || s.cache.Known(commit) {
 		return
 	}
 	objs, _ := s.bulk.FetchTrees(ctx, repo, commit) // an error returns no objects: the per-object path follows
+	byID := make(map[string]objcache.Object, len(objs))
 	for _, o := range objs {
 		if o.Kind == objcache.Tree || o.Kind == objcache.Commit && o.ID == commit {
-			_ = s.cache.Store(o.ID, o.Kind, o.Data)
+			byID[o.ID] = o
 		}
 	}
+	c, ok := byID[commit]
+	if !ok {
+		return
+	}
+	root, err := commitTree(c.Data, len(commit))
+	if err != nil {
+		return
+	}
+	if s.cache.Store(c.ID, c.Kind, c.Data) != nil {
+		return
+	}
+	type item struct{ id, path string }
+	queue := []item{{root, ""}}
+	seen := map[string]bool{root: true}
+	for len(queue) > 0 {
+		it := queue[0]
+		queue = queue[1:]
+		o, ok := byID[it.id]
+		if !ok || s.cache.Store(o.ID, o.Kind, o.Data) != nil {
+			continue
+		}
+		es, err := gittree.Parse(o.Data, len(commit)/2)
+		if err != nil {
+			continue
+		}
+		for _, e := range es {
+			p := e.Name
+			if it.path != "" {
+				p = it.path + "/" + e.Name
+			}
+			if e.Kind() == objcache.Tree && !seen[e.ID] && onPaths(p, paths) {
+				seen[e.ID] = true
+				queue = append(queue, item{e.ID, p})
+			}
+		}
+	}
+}
+
+// onPaths reports whether the tree at path p can matter to a checkout of paths:
+// it is one of them, under one, or on the way to one. No paths means all.
+func onPaths(p string, paths []string) bool {
+	if len(paths) == 0 {
+		return true
+	}
+	for _, q := range paths {
+		q = strings.Trim(q, "/")
+		if p == q || strings.HasPrefix(p, q+"/") || strings.HasPrefix(q, p+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // bulkBlobs fetches the blobs of ids that are not known yet, MaxBulkWants at a
@@ -212,7 +269,7 @@ func (s *Server) materialize(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) doMaterialize(ctx context.Context, req wire.MaterializeReq) (wire.MaterializeReply, error) {
-	s.bulkTrees(ctx, req.Repo, req.Commit)
+	s.bulkTrees(ctx, req.Repo, req.Commit, req.Paths)
 	raw, _, err := s.object(ctx, req.Repo, objcache.Commit, req.Commit)
 	if err != nil {
 		return wire.MaterializeReply{}, err
