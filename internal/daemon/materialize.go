@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-vcs/agentd/internal/aerr"
+	"github.com/go-vcs/agentd/internal/ghapi"
 	"github.com/go-vcs/agentd/internal/gittree"
 	"github.com/go-vcs/agentd/internal/materialize"
 	"github.com/go-vcs/agentd/internal/objcache"
@@ -33,6 +34,77 @@ func (f fetcher) Blob(ctx context.Context, id string) ([]byte, error) {
 	return d, err
 }
 
+// BulkBackend is the optional half of a Backend that serves many objects per
+// request (two protocol v2 fetches instead of one request per tree and blob).
+// What it returns is NOT trusted: every object goes through the cache's Store,
+// which recomputes the id, and a failure only means the per-object path runs.
+type BulkBackend interface {
+	// FetchTrees returns the commit and all the trees reachable from it.
+	FetchTrees(ctx context.Context, repo, commit string) ([]objcache.Object, error)
+	// FetchBlobs returns the blobs ids (at most ghapi.MaxBulkWants).
+	FetchBlobs(ctx context.Context, repo string, ids []string) ([]objcache.Object, error)
+}
+
+// bulkTrees brings the commit and every tree of it into the cache with one
+// upstream request, unless the commit is already known (memory or disk): then
+// the walk will find its trees as well. Best effort: an error, a pack the cache
+// refuses, or trees evicted before the walk reaches them, cost the per-object
+// requests the walk makes anyway.
+func (s *Server) bulkTrees(ctx context.Context, repo, commit string) {
+	if s.bulk == nil || s.cache.Known(commit) {
+		return
+	}
+	objs, err := s.bulk.FetchTrees(ctx, repo, commit)
+	if err != nil {
+		return
+	}
+	for _, o := range objs {
+		if o.Kind == objcache.Tree || o.Kind == objcache.Commit && o.ID == commit {
+			_ = s.cache.Store(o.ID, o.Kind, o.Data)
+		}
+	}
+}
+
+// bulkBlobs fetches the blobs of ids that are not known yet, MaxBulkWants at a
+// time, and returns the ids that are still missing afterwards.
+func (s *Server) bulkBlobs(ctx context.Context, repo string, ids []string) []string {
+	want := make(map[string]bool, len(ids))
+	var missing []string
+	for _, id := range ids {
+		if !want[id] && !s.cache.Known(id) {
+			want[id] = true
+			missing = append(missing, id)
+		}
+	}
+	for i := 0; i < len(missing); i += ghapi.MaxBulkWants {
+		part := missing[i:min(i+ghapi.MaxBulkWants, len(missing))]
+		objs, err := s.bulk.FetchBlobs(ctx, repo, part)
+		if err != nil {
+			break
+		}
+		for _, o := range objs {
+			if o.Kind == objcache.Blob && want[o.ID] {
+				_ = s.cache.Store(o.ID, o.Kind, o.Data)
+			}
+		}
+	}
+	rest := missing[:0:0]
+	for _, id := range missing {
+		if !s.cache.Known(id) {
+			rest = append(rest, id)
+		}
+	}
+	return rest
+}
+
+// PrefetchChunk is how many blobs one bulk request is asked for.
+func (f fetcher) PrefetchChunk() int {
+	if f.s.bulk != nil {
+		return ghapi.MaxBulkWants
+	}
+	return materialize.PrefetchChunk
+}
+
 // MaxFetchWorkers caps Limits.FetchWorkers, so a misconfiguration cannot turn
 // one checkout into a flood the forge answers with its secondary rate limit.
 const MaxFetchWorkers = 32
@@ -43,6 +115,12 @@ const MaxFetchWorkers = 32
 // recomputed against its id once, and one id is fetched once however many
 // workers want it. The first error stops the rest.
 func (f fetcher) Prefetch(ctx context.Context, ids []string) error {
+	if f.s.bulk != nil {
+		// One request for the lot; only what it did not bring goes one by one.
+		if ids = f.s.bulkBlobs(ctx, f.repo, ids); len(ids) == 0 {
+			return ctx.Err()
+		}
+	}
 	n := f.s.lim.FetchWorkers
 	if n < 1 {
 		n = 1
@@ -138,6 +216,7 @@ func (s *Server) materialize(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) doMaterialize(ctx context.Context, req wire.MaterializeReq) (wire.MaterializeReply, error) {
+	s.bulkTrees(ctx, req.Repo, req.Commit)
 	raw, _, err := s.object(ctx, req.Repo, objcache.Commit, req.Commit)
 	if err != nil {
 		return wire.MaterializeReply{}, err
