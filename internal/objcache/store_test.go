@@ -104,7 +104,7 @@ func TestDiskHasIgnoresAFileTheIndexDoesNotHold(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+	if err := os.WriteFile(p, nil, 0o600); err != nil { // empty: the size of an absent index entry
 		t.Fatal(err)
 	}
 	if d.Has(id) {
