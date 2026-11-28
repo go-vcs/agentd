@@ -281,7 +281,10 @@ func (s *Server) doMaterialize(ctx context.Context, req wire.MaterializeReq) (wi
 	down := new(atomic.Bool)
 	down.Store(s.bulkTrees(ctx, req.Repo, req.Commit, req.Paths))
 	raw, _, err := s.object(ctx, req.Repo, objcache.Commit, req.Commit)
-		tree, err := commitTree(raw, len(req.Commit))
+	if err != nil {
+		return wire.MaterializeReply{}, err
+	}
+	tree, err := commitTree(raw, len(req.Commit))
 	if err != nil {
 		return wire.MaterializeReply{}, err
 	}
