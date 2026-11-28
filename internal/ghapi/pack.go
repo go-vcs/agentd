@@ -181,8 +181,15 @@ func parsePack(pack []byte, idLen int, lim PackLimits, st *packStats) ([]objcach
 		if err != nil {
 			return nil, errPackBad
 		}
-		out, err := io.ReadAll(io.LimitReader(zr, int64(size)+1))
-		if err != nil || uint64(len(out)) != size {
+		// size is within the per-object bound (checked above), so this allocation
+		// is bounded; the stream must hold exactly size bytes, and its end (where
+		// the checksum is verified) is read to prove it.
+		out := make([]byte, size)
+		var end [1]byte
+		if _, err := io.ReadFull(zr, out); err != nil {
+			return nil, errPackBad
+		}
+		if n, err := zr.Read(end[:]); n != 0 || err != io.EOF {
 			return nil, errPackBad
 		}
 		// The stream ends where the next entry begins: a bytes.Reader is read a
