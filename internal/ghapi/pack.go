@@ -33,7 +33,7 @@ const (
 type PackLimits struct {
 	MaxObjects int   // entries in the pack
 	MaxObject  int   // bytes of one resolved object
-	MaxTotal   int64 // bytes of all inflated entries, and of all resolved objects, each
+	MaxTotal   int64 // bytes of all inflated entries and all resolved objects, together
 	MaxDepth   int   // longest chain of deltas
 }
 
@@ -223,6 +223,10 @@ func resolve(entries []*packEntry, byOff map[int]*packEntry, idLen int, lim Pack
 	var total int64
 	pending := 0
 	for _, e := range entries {
+		// ONE budget: every inflated byte held (delta payloads included) and every
+		// resolved result count against MaxTotal, so the peak is MaxTotal, not twice
+		// it. The inflated bytes were bounded by it already, before inflating.
+		total += int64(len(e.data))
 		if e.isDelta() {
 			pending++
 			continue
@@ -231,9 +235,6 @@ func resolve(entries []*packEntry, byOff map[int]*packEntry, idLen int, lim Pack
 		id, _ := objcache.ID(idLen, e.kind, e.data)
 		e.id, e.resolved = id, true
 		byID[id] = e
-		// The declared sizes were bounded by MaxTotal before inflating, and an
-		// entry never inflates to more than it declared.
-		total += int64(len(e.data))
 	}
 	// A chain of MaxDepth deltas resolves in at most MaxDepth+1 sweeps; what is
 	// left after that is a cycle or a base that is not in the pack.
