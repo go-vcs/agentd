@@ -1,8 +1,8 @@
 github.com/cpuguy83/go-md2man/v2 v2.0.6/go.mod h1:oOW0eioCTA6cOiMLiUPZOpcVxMig6NIQQ7OS05n1F4g=
 github.com/go-fleettools/prwait v0.18.0 h1:rOFarcVXZ1jkJvT8U+jK7TA08tg5gp2dKuHTt1Dzty0=
 github.com/go-fleettools/prwait v0.18.0/go.mod h1:iuGuG9iQclm2e8xwYBw1gLNnJTdmggnPQNTO6Xvw15E=
-github.com/go-vcs/gitproto v0.7.0 h1:NHu+TWQB9ZyiyHM9o4uqgs4wETi9egKGLBtUtHuHfuQ=
-github.com/go-vcs/gitproto v0.7.0/go.mod h1:xXIGcjMGXN4myiwEk+8OewN7lr/uEi9bUTJBIHVE/4Q=
+github.com/go-vcs/gitproto v0.11.1 h1:uBBDJcr8vrSSdUChYz1yp3CF7LgFOjUifGMn6i7cUIQ=
+github.com/go-vcs/gitproto v0.11.1/go.mod h1:pqghDJApCii0y9GmKjtEinKxRodi8nnW52HUKRJygPw=
 github.com/inconshreveable/mousetrap v1.1.0 h1:wN+x4NVGpMsO7ErUn/mUI3vEoE6Jt13X2s0bqwp9tc8=
 github.com/inconshreveable/mousetrap v1.1.0/go.mod h1:vpF70FUmC8bwa3OWnCshd2FqLfsEA9PFc4w1p2J65bw=
 github.com/russross/blackfriday/v2 v2.1.0/go.mod h1:+Rmxgy9KzJVeS9/2gXHxylqXiyQDYRxCVz55jmeOWTM=
@@ -11,6 +11,6 @@ github.com/spf13/cobra v1.10.2/go.mod h1:7C1pvHqHw5A4vrJfjNwvOdzYu0Gml16OCs2GRiT
 github.com/spf13/pflag v1.0.9 h1:9exaQaMOCwffKiiiYk6/BndUBv+iRViNW+4lEMi0PvY=
 github.com/spf13/pflag v1.0.9/go.mod h1:McXfInJRrz4CZXVZOBLb0bTZqETkiAhM9Iw0y3An2Bg=
 go.yaml.in/yaml/v3 v3.0.4/go.mod h1:DhzuOOF2ATzADvBadXxruRBLzYTpT36CKvDb3+aBEFg=
-golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
-golang.org/x/sys v0.50.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
+golang.org/x/sys v0.51.0 h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s=
+golang.org/x/sys v0.51.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
 gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=
