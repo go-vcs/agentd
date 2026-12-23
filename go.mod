@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/go-fleettools/prwait v0.20.0
-	github.com/go-vcs/gitproto v0.13.1
+	github.com/go-vcs/gitproto v0.14.0
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/sys v0.51.0
 )
